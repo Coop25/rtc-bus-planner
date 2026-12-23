@@ -4,7 +4,7 @@ Tells you when to leave home to reach work on time by Las Vegas RTC bus. You pic
 
 **Use it:** https://coop25.github.io/rtc-bus-planner/
 
-- Times are scheduled. For today's trips, each bus links to live predictions for its stop on bustimes.org.
+- Times are scheduled. For today's trips, the page also shows each stop's live board from bustimes.org.
 - Your trip is saved in your browser only.
 - The timetable is refreshed daily from RTC's public feed.
 

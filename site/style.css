@@ -36,7 +36,12 @@ button { cursor: pointer; }
 .steps li:not(:last-child)::after { content: ""; position: absolute; left: 5.95rem; top: .9rem; bottom: -.5rem; border-left: 2px dashed var(--line); }
 .steps li.ride::after { border-left: 4px solid var(--c); left: 5.9rem; }
 .badge { display: inline-block; border-radius: .3rem; padding: 0 .45rem; font-weight: 700; }
-.live { display: block; width: fit-content; padding: .35rem 0; color: var(--link); font-weight: 600; }
+#live { margin: 0 0 1rem; }
+#boards { display: grid; gap: .75rem; margin-top: .5rem; }
+.board h3 { font-size: 1rem; margin: 0; padding: .8rem 1rem 0; }
+.board .find { padding: .3rem 1rem .7rem; }
+.board iframe { display: block; width: 100%; height: 21rem; border: 0; border-block: 1px solid var(--line); background: #fff; }
+.board a { display: inline-block; padding: .7rem 1rem; color: var(--link); }
 .soft, .note, footer, small { color: var(--soft); font-size: .875rem; }
 .pad { padding: .8rem 1rem; }
 .warn { background: var(--warn-bg); color: var(--warn-ink); border-radius: .75rem; padding: .8rem 1rem; }

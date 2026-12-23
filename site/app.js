@@ -98,12 +98,33 @@ function step(seconds, kind, color, ...content) {
   return li;
 }
 
-// Live predictions for one stop, on another site. Only useful today.
-function liveLink(stop, name) {
-  return el('a', {
-    className: 'live', href: `https://bustimes.org/stops/rtcsnv-${encodeURIComponent(stop)}`,
-    target: '_blank', rel: 'noopener noreferrer', textContent: 'Live times \u2197',
-    ariaLabel: `Live times for ${name}, opens bustimes.org`,
+// Live boards are bustimes.org's own stop pages, shown in frames. Frames are
+// kept while the stops stay the same, so typing a new time doesn't reload them.
+let boards = '';
+let boardsAt = 0;
+function showLive(best, legs) {
+  const box = $('live');
+  box.hidden = !best || $('date').value !== P.lasVegasNow().date;
+  if (box.hidden) return;
+  const want = trip.legs.map((l) => `${l.route}:${l.on}`).join();
+  if (want !== boards || Date.now() - boardsAt > 55000) {
+    boards = want;
+    boardsAt = Date.now();
+    $('boards').replaceChildren(...legs.map((l, i) => {
+      const url = `https://bustimes.org/stops/rtcsnv-${encodeURIComponent(l.on)}`;
+      const name = l.route.stops[l.on];
+      return el('section', { className: 'card board' },
+        el('h3', {}, badge(info(trip.legs[i].route)), ` ${name}`),
+        el('p', { className: 'find' }),
+        el('iframe', { src: `${url}#departures`, title: `Live times for ${name}`, loading: 'lazy', referrerPolicy: 'no-referrer' }),
+        el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open on bustimes.org \u2197' }));
+    }));
+  }
+  document.querySelectorAll('#boards .find').forEach((p, i) => {
+    const t = best.rides[i].dep;
+    const h = Math.floor((((t % P.DAY) + P.DAY) % P.DAY) / 3600);
+    const clock24 = `${String(h).padStart(2, '0')}:${String(Math.floor((t % 3600 + 3600) % 3600 / 60)).padStart(2, '0')}`;
+    p.replaceChildren('Your bus is scheduled at ', el('strong', { textContent: clock24 }), '. Look for its Expected time.');
   });
 }
 
@@ -117,9 +138,8 @@ function tripCard(t, legs, start) {
   t.rides.forEach((ride, i) => {
     const r = info(trip.legs[i].route);
     const stop = legs[i].route.stops[legs[i].on];
-    const live = $('date').value === now.date ? [liveLink(legs[i].on, stop)] : [];
     list.append(
-      step(ride.dep, 'ride', r.color, badge(r), ` from ${stop}`, ...live),
+      step(ride.dep, 'ride', r.color, badge(r), ` from ${stop}`),
       step(ride.arr, 'off', r.color, `Get off at ${legs[i].route.stops[legs[i].off]}`));
   });
   list.append(step(t.arrive, 'end', null, el('strong', { textContent: 'At work' }), `, ${minutesEarly(t, start)}`));
@@ -129,7 +149,9 @@ function tripCard(t, legs, start) {
 const warn = (text) => el('p', { className: 'warn', textContent: text });
 const line = (title, text) => el('div', { className: 'card pad' }, el('h2', { textContent: title }), el('p', { textContent: text }));
 
+let shown = null;
 function results(legs) {
+  shown = null;
   const date = $('date').value;
   const start = P.parseClock($('start').value);
   if (!date || start == null) return [warn('Enter a start time and date.')];
@@ -147,6 +169,7 @@ function results(legs) {
   if (r.status === 'no-service') out.push(warn(`${info(trip.legs[r.leg].route).name} has no trips between those stops on this date.`));
   if (r.status === 'none') out.push(warn('No trip gets you there on time.'));
   if (r.best) {
+    shown = r.best;
     if (r.status === 'early') out.push(warn(`Nothing arrives within ${minutes.early} minutes of your start. This is the closest trip that isn't late.`));
     out.push(tripCard(r.best, legs, start));
     if (r.earlier) out.push(line('Catch an earlier bus at the last change', `Same leave time, but at work by ${clock(r.earlier.arrive)}.`));
@@ -174,9 +197,11 @@ async function refresh(redrawForm = false) {
       if (spot >= 0) $('legs').querySelectorAll('select')[spot]?.focus();
       $('skip-row').hidden = $('change-row').hidden = trip.legs.length < 2;
     }
-    $('result').replaceChildren(...results(trip.legs.map((l, i) => ({ ...l, route: files[i] }))));
+    const legs = trip.legs.map((l, i) => ({ ...l, route: files[i] }));
+    $('result').replaceChildren(...results(legs));
+    showLive(shown, legs);
     const checked = new Date(index.checkedAt).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium' });
-    $('about').textContent = `Times here are scheduled. "Live times" opens predictions on bustimes.org. RTC timetable "${index.version}", valid ${index.start} to ${index.end}, last checked ${checked}. Not affiliated with RTC.`;
+    $('about').textContent = `Trip times are scheduled. Live boards come from bustimes.org. RTC timetable "${index.version}", valid ${index.start} to ${index.end}, last checked ${checked}. Not affiliated with RTC.`;
   } catch (err) {
     console.error(err);
     if (mine === turn) $('result').replaceChildren(warn('Could not load the timetable. Check your connection and reload the page.'));
@@ -200,5 +225,9 @@ document.addEventListener('visibilitychange', () => {
   loaded.clear();
   refresh(true);
 });
+// The boards don't update themselves. Leave them alone while one is in use.
+setInterval(() => {
+  if (!document.hidden && document.activeElement?.tagName !== 'IFRAME') refresh();
+}, 60000);
 $('trip').open = trip.legs.some((l) => !l.off);
 refresh(true);
