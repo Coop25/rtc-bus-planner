@@ -98,6 +98,15 @@ function step(seconds, kind, color, ...content) {
   return li;
 }
 
+// Live predictions for one stop, on another site. Only useful today.
+function liveLink(stop, name) {
+  return el('a', {
+    className: 'live', href: `https://bustimes.org/stops/rtcsnv-${encodeURIComponent(stop)}`,
+    target: '_blank', rel: 'noopener noreferrer', textContent: 'Live times \u2197',
+    ariaLabel: `Live times for ${name}, opens bustimes.org`,
+  });
+}
+
 function tripCard(t, legs, start) {
   const top = el('div', { className: 'leave' }, el('p', { textContent: 'Leave home at' }),
     el('p', { className: 'big', textContent: P.formatClock(t.leave) }));
@@ -107,8 +116,10 @@ function tripCard(t, legs, start) {
   const list = el('ol', { className: 'steps' });
   t.rides.forEach((ride, i) => {
     const r = info(trip.legs[i].route);
+    const stop = legs[i].route.stops[legs[i].on];
+    const live = $('date').value === now.date ? [liveLink(legs[i].on, stop)] : [];
     list.append(
-      step(ride.dep, 'ride', r.color, badge(r), ` from ${legs[i].route.stops[legs[i].on]}`),
+      step(ride.dep, 'ride', r.color, badge(r), ` from ${stop}`, ...live),
       step(ride.arr, 'off', r.color, `Get off at ${legs[i].route.stops[legs[i].off]}`));
   });
   list.append(step(t.arrive, 'end', null, el('strong', { textContent: 'At work' }), `, ${minutesEarly(t, start)}`));
@@ -165,7 +176,7 @@ async function refresh(redrawForm = false) {
     }
     $('result').replaceChildren(...results(trip.legs.map((l, i) => ({ ...l, route: files[i] }))));
     const checked = new Date(index.checkedAt).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium' });
-    $('about').textContent = `Scheduled times, not live. RTC timetable "${index.version}", valid ${index.start} to ${index.end}, last checked ${checked}. Not affiliated with RTC.`;
+    $('about').textContent = `Times here are scheduled. "Live times" opens predictions on bustimes.org. RTC timetable "${index.version}", valid ${index.start} to ${index.end}, last checked ${checked}. Not affiliated with RTC.`;
   } catch (err) {
     console.error(err);
     if (mine === turn) $('result').replaceChildren(warn('Could not load the timetable. Check your connection and reload the page.'));

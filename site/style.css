@@ -1,11 +1,11 @@
 :root {
   --bg: #eef2f5; --card: #fff; --ink: #14232f; --soft: #52636f; --line: #cbd5dc;
-  --sign: #123b5d; --sign-ink: #fff; --amber: #ffc845; --warn-bg: #fff1cc; --warn-ink: #5c4100;
+  --link: #0b5c97; --sign: #123b5d; --sign-ink: #fff; --amber: #ffc845; --warn-bg: #fff1cc; --warn-ink: #5c4100;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0d161d; --card: #16232d; --ink: #e8eef2; --soft: #a3b3be; --line: #344652;
-    --sign: #1b4a71; --warn-bg: #3d3010; --warn-ink: #ffe09a;
+    --link: #8cc8f5; --sign: #1b4a71; --warn-bg: #3d3010; --warn-ink: #ffe09a;
   }
 }
 * { box-sizing: border-box; }
@@ -36,6 +36,7 @@ button { cursor: pointer; }
 .steps li:not(:last-child)::after { content: ""; position: absolute; left: 5.95rem; top: .9rem; bottom: -.5rem; border-left: 2px dashed var(--line); }
 .steps li.ride::after { border-left: 4px solid var(--c); left: 5.9rem; }
 .badge { display: inline-block; border-radius: .3rem; padding: 0 .45rem; font-weight: 700; }
+.live { display: block; width: fit-content; padding: .35rem 0; color: var(--link); font-weight: 600; }
 .soft, .note, footer, small { color: var(--soft); font-size: .875rem; }
 .pad { padding: .8rem 1rem; }
 .warn { background: var(--warn-bg); color: var(--warn-ink); border-radius: .75rem; padding: .8rem 1rem; }
