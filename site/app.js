@@ -98,51 +98,105 @@ function step(seconds, kind, color, ...content) {
   return li;
 }
 
-// Live boards are bustimes.org's own stop pages, shown in frames. Frames are
-// kept while the stops stay the same, so typing a new time doesn't reload them.
-let boards = '';
-let boardsAt = 0;
-function showLive(best, legs) {
-  const box = $('live');
-  box.hidden = !best || $('date').value !== P.lasVegasNow().date;
-  if (box.hidden) return;
-  const want = trip.legs.map((l) => `${l.route}:${l.on}`).join();
-  if (want !== boards || Date.now() - boardsAt > 55000) {
-    boards = want;
-    boardsAt = Date.now();
-    $('boards').replaceChildren(...legs.map((l, i) => {
-      const url = `https://bustimes.org/stops/rtcsnv-${encodeURIComponent(l.on)}`;
-      const name = l.route.stops[l.on];
-      return el('section', { className: 'card board' },
-        el('h3', {}, badge(info(trip.legs[i].route)), ` ${name}`),
-        el('p', { className: 'find' }),
-        el('iframe', { src: `${url}#departures`, title: `Live times for ${name}`, loading: 'lazy', referrerPolicy: 'no-referrer' }),
-        el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open on bustimes.org \u2197' }));
-    }));
+// Live bus positions come straight from bustimes.org, which lets other sites
+// read this list. Only the routes in the trip are asked for, once a minute.
+const FEED = 'https://bustimes.org/vehicles.json';
+const IDS = `${KEY}-services`;
+const live = new Map(); // route key -> { at, buses, done }
+let ids = {};
+try { ids = JSON.parse(localStorage.getItem(IDS)) || {}; } catch { /* learn them again */ }
+let learnedAt = 0;
+
+async function readFeed(query) {
+  const res = await fetch(`${FEED}?${query}`, { signal: AbortSignal.timeout(12000) });
+  if (!res.ok) throw new Error(`bustimes.org: ${res.status}`);
+  return res.json();
+}
+
+const sameLine = (bus, name) => bus.service?.line_name?.toUpperCase() === name.toUpperCase();
+
+async function busesOn(name) {
+  if (ids[name]) {
+    const buses = (await readFeed(`service=${ids[name]}`)).filter((b) => sameLine(b, name));
+    if (buses.length) return buses;
   }
-  document.querySelectorAll('#boards .find').forEach((p, i) => {
-    const t = best.rides[i].dep;
-    const h = Math.floor((((t % P.DAY) + P.DAY) % P.DAY) / 3600);
-    const clock24 = `${String(h).padStart(2, '0')}:${String(Math.floor((t % 3600 + 3600) % 3600 / 60)).padStart(2, '0')}`;
-    p.replaceChildren('Your bus is scheduled at ', el('strong', { textContent: clock24 }), '. Look for its Expected time.');
-  });
+  // Their number for this route is unknown or has changed: find it in the full list.
+  if (Date.now() - learnedAt < 5 * 60000) return [];
+  learnedAt = Date.now();
+  const all = await readFeed('operator=RTCSNV');
+  for (const b of all) if (b.service?.line_name && b.service_id) ids[b.service.line_name.toUpperCase()] = b.service_id;
+  try { localStorage.setItem(IDS, JSON.stringify(ids)); } catch { /* storage blocked */ }
+  return all.filter((b) => sameLine(b, name));
+}
+
+// Buses are only tracked shortly before they reach you, so don't ask earlier.
+function wantsLive(ride) {
+  const now = P.lasVegasNow();
+  const wait = ride.dep - now.seconds;
+  return $('date').value === now.date && wait > -30 * 60 && wait < 2 * 3600;
+}
+
+async function updateLive(best) {
+  const keys = [...new Set(best.rides.flatMap((r, i) => (wantsLive(r) ? [trip.legs[i].route] : [])))]
+    .filter((k) => !(Date.now() - live.get(k)?.at < 50000));
+  if (!keys.length) return;
+  for (const k of keys) live.set(k, { ...live.get(k), at: Date.now() });
+  // One at a time, so the full list is fetched at most once.
+  for (const k of keys) {
+    let buses = null;
+    try { buses = await busesOn(info(k).name.toUpperCase()); } catch (err) { console.warn(err); }
+    live.set(k, { at: Date.now(), buses, done: true });
+  }
+  refresh();
+}
+
+function liveText(ride, leg, l) {
+  if (!wantsLive(ride)) return [];
+  const got = live.get(leg.key);
+  const link = (text) => el('a', { href: `https://bustimes.org/stops/rtcsnv-${encodeURIComponent(leg.on)}`, target: '_blank', rel: 'noopener noreferrer', textContent: text });
+  if (l?.passed) return [el('p', { className: 'live off-time' }, el('strong', { textContent: 'This bus has already gone past.' }))];
+  if (l) {
+    const how = l.late > 0 ? `${l.late} min late` : l.late < 0 ? `${-l.late} min early` : 'on time';
+    return [
+      el('p', { className: `live ${l.late ? 'off-time' : 'on-time'}` },
+        el('strong', { textContent: `Live: about ${P.formatClock(l.expected)}` }), `, ${how}`),
+      el('p', { className: 'soft' }, l.waiting ? 'Bus not on this trip yet. Last at ' : 'Bus last at ', `${l.near}. `, link('Stop board \u2197')),
+    ];
+  }
+  if (!got?.done) return [el('p', { className: 'soft', textContent: 'Checking live time\u2026' })];
+  if (!got.buses) return [el('p', { className: 'soft' }, 'Live time unavailable. ', link('Stop board \u2197'))];
+  return [el('p', { className: 'soft' }, 'No live time for this bus yet. ', link('Stop board \u2197'))];
 }
 
 function tripCard(t, legs, start) {
-  const top = el('div', { className: 'leave' }, el('p', { textContent: 'Leave home at' }),
-    el('p', { className: 'big', textContent: P.formatClock(t.leave) }));
+  const names = trip.legs.map((l) => info(l.route).name);
+  const rides = t.rides.map((ride, i) => {
+    const buses = wantsLive(ride) && live.get(trip.legs[i].route)?.buses;
+    return buses ? P.liveRides(index, legs[i].route, $('date').value, legs[i], buses) : null;
+  });
   const now = P.lasVegasNow();
+  const est = P.withLive(t, rides, { home: Number(trip.home) || 0, change: legs.length > 1 ? Number(trip.change) || 0 : 0 });
+  const top = el('div', { className: 'leave' }, el('p', { textContent: 'Leave home at' }),
+    el('p', { className: 'big', textContent: P.formatClock(est.leave) }));
+  if (est.leave < t.leave) top.append(el('p', { textContent: `Your bus is running early. Scheduled leave time was ${P.formatClock(t.leave)}.` }));
   if (t.leave < 0) top.append(el('p', { textContent: 'the day before' }));
-  else if ($('date').value === now.date && t.leave < now.seconds) top.append(el('p', { textContent: 'This time has already passed today.' }));
+  else if ($('date').value === now.date && est.leave < now.seconds) top.append(el('p', { textContent: 'This time has already passed today.' }));
   const list = el('ol', { className: 'steps' });
   t.rides.forEach((ride, i) => {
     const r = info(trip.legs[i].route);
     const stop = legs[i].route.stops[legs[i].on];
+    if (est.tight?.leg === i) {
+      const { gap } = est.tight;
+      list.append(el('li', { className: 'alert' }, el('div', {}, el('p', { className: 'warn', textContent: gap < 0
+        ? `You may miss this ${names[i]}: at the current delay it leaves ${-gap} min before you get off.`
+        : `Tight change: about ${gap} min to catch this ${names[i]}.` }))));
+    }
     list.append(
-      step(ride.dep, 'ride', r.color, badge(r), ` from ${stop}`),
+      step(ride.dep, 'ride', r.color, badge(r), ` from ${stop}`, ...liveText(ride, { ...legs[i], key: trip.legs[i].route }, est.live[i])),
       step(ride.arr, 'off', r.color, `Get off at ${legs[i].route.stops[legs[i].off]}`));
   });
-  list.append(step(t.arrive, 'end', null, el('strong', { textContent: 'At work' }), `, ${minutesEarly(t, start)}`));
+  list.append(step(t.arrive, 'end', null, el('strong', { textContent: 'At work' }),
+    est.tight?.gap < 0 ? ' only if you make every change' : `, ${minutesEarly(t, start)}`));
   return el('div', { className: 'card' }, top, list);
 }
 
@@ -199,9 +253,9 @@ async function refresh(redrawForm = false) {
     }
     const legs = trip.legs.map((l, i) => ({ ...l, route: files[i] }));
     $('result').replaceChildren(...results(legs));
-    showLive(shown, legs);
+    if (shown) updateLive(shown);
     const checked = new Date(index.checkedAt).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium' });
-    $('about').textContent = `Trip times are scheduled. Live boards come from bustimes.org. RTC timetable "${index.version}", valid ${index.start} to ${index.end}, last checked ${checked}. Not affiliated with RTC.`;
+    $('about').textContent = `Trip times are scheduled. Live times are estimates from bustimes.org. RTC timetable "${index.version}", valid ${index.start} to ${index.end}, last checked ${checked}. Not affiliated with RTC.`;
   } catch (err) {
     console.error(err);
     if (mine === turn) $('result').replaceChildren(warn('Could not load the timetable. Check your connection and reload the page.'));
@@ -225,9 +279,6 @@ document.addEventListener('visibilitychange', () => {
   loaded.clear();
   refresh(true);
 });
-// The boards don't update themselves. Leave them alone while one is in use.
-setInterval(() => {
-  if (!document.hidden && document.activeElement?.tagName !== 'IFRAME') refresh();
-}, 60000);
+setInterval(() => { if (!document.hidden) refresh(); }, 60000);
 $('trip').open = trip.legs.some((l) => !l.off);
 refresh(true);

@@ -50,7 +50,9 @@ def convert(zip_bytes, checked_at):
         ))
 
     # Trips sharing direction, stops and boarding rules share one pattern.
+    # A block is the string of trips one bus drives, numbered per route.
     patterns = collections.defaultdict(lambda: collections.defaultdict(list))
+    blocks = collections.defaultdict(dict)
     for trip_id, items in calls.items():
         trip = trips[trip_id]
         items.sort()
@@ -63,7 +65,9 @@ def convert(zip_bytes, checked_at):
         )
         # First departure, then gaps to each later stop: repeats compress well.
         times = [items[0][3]] + [b[3] - a[3] for a, b in zip(items, items[1:])]
-        patterns[trip["route_id"]][key].append([trip["service_id"], times])
+        block, numbers = trip.get("block_id"), blocks[trip["route_id"]]
+        patterns[trip["route_id"]][key].append(
+            [trip["service_id"], times, numbers.setdefault(block, len(numbers) + 1) if block else 0])
 
     route_list, route_files = [], {}
     for r in rows("routes.txt"):

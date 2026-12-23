@@ -50,9 +50,9 @@ function runningPatterns(index, route, date, dir) {
     .filter((p) => dir == null || p.dir === dir)
     .map((p) => ({
       ...p,
-      runs: p.trips.flatMap(([service, times]) => [
-        ...(today.has(service) ? [{ times, offset: 0 }] : []),
-        ...(before.has(service) ? [{ times, offset: -DAY }] : []),
+      runs: p.trips.flatMap(([service, times, block]) => [
+        ...(today.has(service) ? [{ times, offset: 0, block: `${service}/${block}`, linked: block > 0 }] : []),
+        ...(before.has(service) ? [{ times, offset: -DAY, block: `${service}/${block}`, linked: block > 0 }] : []),
       ]),
     }))
     .filter((p) => p.runs.length);
@@ -158,4 +158,74 @@ export function planTrip({ index, date, start, early, legs, home, change, final 
   }
   const backup = onTime.filter((t) => t.leave < best.leave).reduce(better, null);
   return { status: best.arrive >= opens ? 'ok' : 'early', best, earlier, backup };
+}
+
+/**
+ * Live estimates for one leg from bustimes.org's bus list. Each bus reports the
+ * last stop it passed, when it was due there, and how late it is (seconds).
+ * That pins down its exact trip, and the next trip the same bus will drive.
+ * Returns [{ dep, late, expected, near, passed, waiting }], times in seconds.
+ */
+export function liveRides(index, route, date, { dir, on }, buses, nowMs = Date.now()) {
+  const runs = [];
+  for (const p of runningPatterns(index, route, date)) {
+    for (const run of p.runs) {
+      let t = run.offset;
+      runs.push({ p, at: run.times.map((gap) => (t += gap)), block: `${run.block}/${run.offset}`, linked: run.linked });
+    }
+  }
+  const out = [];
+  for (const bus of buses) {
+    const { prev_stop: prev, prev_time: due } = bus.progress || {};
+    const seen = new Date(bus.datetime);
+    if (!prev || due == null || bus.delay == null || !(nowMs - seen < 5 * 60000)) continue;
+    const local = lasVegasNow(seen);
+    const now = local.seconds + (Date.parse(local.date) - Date.parse(date)) / 1000;
+    const stop = prev.replace(/^rtcsnv-/i, '');
+    let hit = null;
+    for (const run of runs) {
+      run.p.stops.forEach((id, i) => {
+        // The feed may count past midnight or start again, so compare clock times
+        // and require the trip to be happening about now.
+        if (id === stop && (run.at[i] - due) % DAY === 0 && Math.abs(run.at[i] + bus.delay - now) < 3600) hit ||= { run, i };
+      });
+    }
+    if (!hit) continue;
+    const start = hit.run.at[0];
+    // A bus waiting at the end of the line looks early but leaves on schedule.
+    const late = start < now ? bus.delay : Math.max(0, now - start);
+    const add = (run, delay, from, waiting) => {
+      if (run.p.dir !== dir) return;
+      run.p.stops.forEach((id, i) => {
+        if (id !== on || run.p.noOn.includes(i)) return;
+        // Too much can change before a bus even starts this trip.
+        if (waiting && run.at[i] - now > 45 * 60) return;
+        out.push({ dep: run.at[i], late: Math.round(delay / 60), expected: run.at[i] + delay, near: route.stops[stop], passed: i <= from, waiting });
+      });
+    };
+    add(hit.run, late, start < now ? hit.i : -1, start >= now);
+    if (!hit.run.linked) continue;
+    const next = runs.filter((r) => r.block === hit.run.block && r.at[0] > start).sort((a, b) => a.at[0] - b.at[0])[0];
+    if (next) add(next, Math.max(0, hit.run.at.at(-1) + late - next.at[0]), -1, true);
+  }
+  return out;
+}
+
+/**
+ * Adds live estimates to a planned trip; rides[i] comes from liveRides or is null.
+ * A late bus never moves the leave time: it can make time up. An early one does.
+ */
+export function withLive(trip, rides, { home, change }) {
+  const live = trip.rides.map((r, i) => (rides[i] || []).find((x) => x.dep === r.dep) || null);
+  const leave = Math.min(trip.leave, live[0] && !live[0].passed ? live[0].expected - home * 60 : trip.leave);
+  // Estimate each change by assuming a bus stays as late as it is now.
+  let tight = null;
+  for (let i = 1; i < trip.rides.length && !tight; i++) {
+    if (!live[i - 1] && !live[i]) continue;
+    const off = trip.rides[i - 1].arr + (live[i - 1]?.late || 0) * 60;
+    const on = trip.rides[i].dep + (live[i]?.late || 0) * 60;
+    const gap = Math.floor((on - off) / 60);
+    if (gap < change) tight = { leg: i, gap };
+  }
+  return { live, leave, tight };
 }
